@@ -1,0 +1,13 @@
+{
+  "name": "picc-quiz-worker",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-03",
+  "no_bundle": true,
+  "workers_dev": false,
+  "routes": [{ "pattern": "picc.268910.xyz", "custom_domain": true }],
+  "d1_databases": [{
+    "binding": "DB",
+    "database_name": "picc-quiz-db",
+    "database_id": "b8c9dbd8-02ad-4fc8-9c22-0e691d850afc"
+  }]
+}

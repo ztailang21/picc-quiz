@@ -230,6 +230,21 @@ input[type="checkbox"] { accent-color: var(--accent); }
 .brand-text span { font-size: 11px; color: var(--muted); }
 .header-actions { flex: none; gap: 7px; }
 .header-actions .button { min-height: 36px; font-size: 13px; }
+.header-actions .sync-button {
+  --sync-color: var(--muted);
+  --sync-wash: var(--subtle);
+  --sync-border: var(--line);
+  gap: 6px;
+  padding-inline: 11px;
+  border-color: var(--sync-border);
+  border-radius: 999px;
+  background: var(--sync-wash);
+  color: var(--sync-color);
+  white-space: nowrap;
+}
+.sync-button[data-status="synced"] { --sync-color: var(--green); --sync-wash: var(--green-wash); --sync-border: var(--green-line); }
+.sync-button[data-status="syncing"] { --sync-color: var(--amber); --sync-wash: var(--amber-wash); --sync-border: var(--amber-line); }
+.sync-dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
 
 .button-quiet {
   border-color: transparent;
@@ -901,6 +916,32 @@ body:has(dialog[open]) { overflow: hidden; }
 .settings-body h3 { margin-top: 3px; padding-top: 11px; border-top: 1px solid var(--line); font-size: 16px; }
 .settings-body .muted { font-size: 13px; }
 .settings-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.sync-form { display: grid; gap: 7px; }
+.sync-form label { font-weight: 650; }
+.sync-key-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 7px; }
+.sync-key-row input, #sync-link {
+  width: 100%;
+  min-width: 0;
+  min-height: 40px;
+  padding: 6px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--paper);
+  font: 16px var(--digits);
+}
+.sync-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 24px;
+  margin: 0;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--subtle);
+}
+.sync-meta dt { color: var(--muted); font-size: 13px; }
+.sync-meta dd { margin: 1px 0 0; font-variant-numeric: tabular-nums; }
+#sync-message:empty { display: none; }
+.mock-history { margin-top: 14px; }
 .storage-alert {
   margin-block: 9px;
   padding: 8px 11px;
@@ -950,6 +991,10 @@ body:has(dialog[open]) { overflow: hidden; }
   .brand-text span { font-size: 10px; }
   .header-actions { gap: 4px; }
   .header-actions .button { min-width: 35px; min-height: 35px; padding: 4px 7px; }
+  .header-actions .sync-button { gap: 4px; font-size: 11px; }
+  .brand { min-width: 0; }
+  .brand-text { min-width: 0; }
+  .brand-text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .header-actions .action-label {
     position: absolute;
     width: 1px;

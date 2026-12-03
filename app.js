@@ -1,5 +1,67 @@
 'use strict';
 
+// Keep this merge identical in app.js and worker.js so file:// can stay buildless.
+function mergeStates(left, right) {
+  const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : 0;
+  const latest = (a, b, timeA, timeB, attemptsA = 0, attemptsB = 0) => {
+    const order = count(timeA) - count(timeB) || count(attemptsA) - count(attemptsB);
+    if (order) return order > 0 ? a : b;
+    return JSON.stringify(a) >= JSON.stringify(b) ? a : b;
+  };
+  const items = Object.create(null);
+  for (const [id, value] of [...Object.entries(object(left.items)), ...Object.entries(object(right.items))]) {
+    const item = object(value);
+    if (!Object.hasOwn(items, id)) {
+      items[id] = item;
+      continue;
+    }
+    const fields = ({ favorite, note, favoriteUpdatedAt, noteUpdatedAt, ...progress }) => progress;
+    const a = items[id];
+    const progress = latest(fields(a), fields(item), a.updatedAt ?? a.lastSeen,
+      item.updatedAt ?? item.lastSeen, a.attempts, item.attempts);
+    const favoriteTime = record => count(record.favoriteUpdatedAt ?? (record.favorite ? record.lastSeen || 1 : 0));
+    const noteTime = record => count(record.noteUpdatedAt ?? (record.note ? record.lastSeen || 1 : 0));
+    items[id] = {
+      ...progress,
+      favorite: latest(a.favorite ?? false, item.favorite ?? false, favoriteTime(a), favoriteTime(item)),
+      favoriteUpdatedAt: Math.max(favoriteTime(a), favoriteTime(item)),
+      note: latest(a.note ?? '', item.note ?? '', noteTime(a), noteTime(item)),
+      noteUpdatedAt: Math.max(noteTime(a), noteTime(item))
+    };
+  }
+  const daily = Object.create(null);
+  for (const source of [left.days, left.daily, right.days, right.daily]) {
+    for (const [day, total] of Object.entries(object(source))) {
+      daily[day] = Math.max(daily[day] ?? 0, count(total));
+    }
+  }
+  const mockTime = entry => count(entry.updatedAt ?? entry.timestamp ?? entry.finishedAt ?? entry.createdAt);
+  const mocks = new Map();
+  for (const list of [left.mockHistory, left.mocks, right.mockHistory, right.mocks]) {
+    if (!Array.isArray(list)) continue;
+    for (const entry of list) {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) continue;
+      const time = mockTime(entry);
+      const id = entry.id != null ? `id:${entry.id}` : `time:${time}`;
+      const prior = mocks.get(id);
+      if (!prior || latest(prior, entry, mockTime(prior), time) === entry) mocks.set(id, entry);
+    }
+  }
+  const mockHistory = [...mocks.keys()].sort((a, b) => mockTime(mocks.get(b)) - mockTime(mocks.get(a))
+    || (a < b ? -1 : a > b ? 1 : 0)).slice(0, 20).map(id => mocks.get(id));
+  const prefsUpdatedAt = Math.max(count(left.prefsUpdatedAt), count(right.prefsUpdatedAt));
+  const prefs = left.prefs == null || right.prefs == null ? left.prefs ?? right.prefs
+    : latest(left.prefs, right.prefs, left.prefsUpdatedAt, right.prefsUpdatedAt);
+  return {
+    ...left, ...right, items, daily, step: Math.max(count(left.step), count(right.step)), prefsUpdatedAt,
+    ...(prefs != null && { prefs }),
+    ...((left.days || right.days) && { days: daily }),
+    ...((left.mockHistory || right.mockHistory || left.mocks || right.mocks) && { mockHistory }),
+    ...((left.mocks || right.mocks) && { mocks: mockHistory })
+  };
+}
+
 const Quiz = (() => {
   const bank = window.PICC_QUESTION_BANK ?? [];
   const byId = new Map(bank.map(question => [question.id, question]));
@@ -15,12 +77,17 @@ const Quiz = (() => {
   const thresholds = [1, 2, 3];
   const noteLimit = 300;
   const storageKey = 'picc-sprint.progress.v1';
+  const defaultSyncKey = 'picc-2026';
+  const syncKeyStorage = 'picc-sprint.sync-key';
+  const validSyncKey = key => typeof key === 'string' && /^[a-zA-Z0-9_-]{3,48}$/.test(key);
+  const roomStorageKey = (base, key) => key === defaultSyncKey ? base : `${base}.${key}`;
   const dayFormatter = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit'
   });
   const emptyItem = Object.freeze({
     attempts: 0, correct: 0, misses: 0, streak: 0, pending: false, mastered: false,
-    due: 0, favorite: false, note: '', familiar: 0, lastSeen: 0
+    due: 0, favorite: false, note: '', familiar: 0, lastSeen: 0,
+    updatedAt: 0, favoriteUpdatedAt: 0, noteUpdatedAt: 0
   });
   const defaultPrefs = {
     theme: 'light', autoNext: true, threshold: 2, sort: 'smart',
@@ -29,13 +96,15 @@ const Quiz = (() => {
 
   function newState(prefs = defaultPrefs) {
     return {
-      schema: 'picc-sprint', version: 1, step: 0, prefs: { ...prefs },
-      days: Object.create(null), items: Object.create(null)
+      schema: 'picc-sprint', version: 1, step: 0, prefs: { ...prefs }, prefsUpdatedAt: 0,
+      days: Object.create(null), items: Object.create(null), mockHistory: []
     };
   }
 
   const isRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value);
   const isCount = value => Number.isSafeInteger(value) && value >= 0;
+  const timestamp = (value, fallback = 0) => isCount(value) ? value : fallback;
+  const editedAt = previous => Math.max(Date.now(), previous + 1);
   const isBoolean = value => typeof value === 'boolean';
   const validList = (list, options) => Array.isArray(list) && list.length <= options.length
     && new Set(list).size === list.length && list.every(value => options.includes(value));
@@ -44,17 +113,17 @@ const Quiz = (() => {
     && thresholds.includes(value.threshold) && sortOptions.includes(value.sort)
     && validList(value.categories, categories) && validList(value.tags, highTags);
 
-  function parseProgress(text) {
-    const saved = JSON.parse(text);
+  function parseProgress(saved) {
     if (!isRecord(saved) || saved.schema !== 'picc-sprint' || saved.version !== 1
       || !isCount(saved.step) || !validPrefs(saved.prefs)
-      || !isRecord(saved.days) || !isRecord(saved.items)) {
+      || !isRecord(saved.days ?? saved.daily) || !isRecord(saved.items)) {
       throw new Error('进度文件格式不正确。请使用本站导出的 JSON 备份。');
     }
     const { theme, autoNext, threshold, sort, categories, tags } = saved.prefs;
     const result = newState({ theme, autoNext, threshold, sort, categories, tags });
     result.step = saved.step;
-    for (const [date, count] of Object.entries(saved.days)) {
+    result.prefsUpdatedAt = timestamp(saved.prefsUpdatedAt, Number(JSON.stringify(result.prefs) !== JSON.stringify(defaultPrefs)));
+    for (const [date, count] of Object.entries(saved.days ?? saved.daily)) {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || !isCount(count)) {
         throw new Error('进度文件中的练习日期或次数无效。');
       }
@@ -73,39 +142,89 @@ const Quiz = (() => {
         throw new Error('进度文件中的题目记录无效。');
       }
       result.items[id] = { attempts, correct, misses, streak, pending, mastered, due,
-        favorite, note, familiar, lastSeen };
+        favorite, note, familiar, lastSeen,
+        updatedAt: timestamp(value.updatedAt, lastSeen || Number(Boolean(attempts || pending || mastered || familiar))),
+        favoriteUpdatedAt: timestamp(value.favoriteUpdatedAt, favorite ? lastSeen || 1 : 0),
+        noteUpdatedAt: timestamp(value.noteUpdatedAt, note ? lastSeen || 1 : 0) };
     }
+    result.mockHistory = mergeStates({}, { mockHistory: saved.mockHistory, mocks: saved.mocks }).mockHistory ?? [];
     return result;
   }
 
   let state = newState();
   let storageFailed = false;
-  try {
-    const saved = localStorage.getItem(storageKey);
-    if (saved !== null) state = parseProgress(saved);
-  } catch {
-    storageFailed = true;
+  let room;
+  let onLocalChange = () => {};
+
+  function activateRoom(key) {
+    room = { key, revision: 0, syncedAt: 0, dirty: false, replaceId: '', changes: 0, pullFirst: true, pushAfter: 0 };
+    state = newState();
+    try {
+      storageFailed = false;
+      const saved = JSON.parse(localStorage.getItem(roomStorageKey(storageKey, key)));
+      if (saved === null) return;
+      state = parseProgress(saved);
+      room.revision = timestamp(saved.cloud?.revision);
+      room.syncedAt = timestamp(saved.cloud?.syncedAt);
+      room.replaceId = validSyncKey(saved.cloud?.replaceId) ? saved.cloud.replaceId : '';
+      room.dirty = Boolean(room.replaceId || (saved.cloud?.dirty ?? (state.step || state.prefsUpdatedAt
+        || state.mockHistory.length || Object.keys(state.items).length || Object.keys(state.days).length)));
+    } catch {
+      storageFailed = true;
+    }
   }
 
-  function save() {
+  let initialKey;
+  try { initialKey = localStorage.getItem(syncKeyStorage); } catch { /* Storage may be disabled. */ }
+  const linkKey = new URLSearchParams(location.search).get('sync');
+  activateRoom(validSyncKey(linkKey) ? linkKey : validSyncKey(initialKey) ? initialKey : defaultSyncKey);
+
+  function rememberRoom() {
+    try { localStorage.setItem(syncKeyStorage, room.key); } catch { /* The room still works in this tab. */ }
+  }
+
+  function persist() {
+    const { revision, syncedAt, dirty, replaceId } = room;
     try {
-      localStorage.setItem(storageKey, JSON.stringify(state));
+      localStorage.setItem(roomStorageKey(storageKey, room.key), JSON.stringify({
+        ...state, cloud: { revision, syncedAt, dirty, replaceId }
+      }));
       storageFailed = false;
     } catch {
       storageFailed = true;
     }
   }
 
+  function save(forceReplace = false) {
+    if (forceReplace) room.replaceId = crypto.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    room.dirty = true;
+    room.changes += 1;
+    persist();
+    onLocalChange();
+  }
+
+  function acceptCloud(data, replace) {
+    const remote = parseProgress(data.state);
+    const updated = replace ? remote : parseProgress(mergeStates(state, remote));
+    const changed = JSON.stringify(state) !== JSON.stringify(updated);
+    state = updated;
+    return changed;
+  }
+
   function setPrefs(patch) {
     const { theme, autoNext, threshold, sort, categories, tags } = { ...state.prefs, ...patch };
     const updated = { theme, autoNext, threshold, sort, categories, tags };
-    if (!validPrefs(updated)) return;
+    if (!validPrefs(updated) || JSON.stringify(updated) === JSON.stringify(state.prefs)) return;
     state.prefs = { ...updated, categories: [...categories], tags: [...tags] };
-    for (const record of Object.values(state.items)) {
-      if (record.streak >= threshold) {
-        record.pending = false;
-        record.mastered = true;
-        record.due = 0;
+    state.prefsUpdatedAt = editedAt(state.prefsUpdatedAt);
+    if (Object.hasOwn(patch, 'threshold')) {
+      for (const record of Object.values(state.items)) {
+        if (record.streak >= threshold && !record.mastered) {
+          record.pending = false;
+          record.mastered = true;
+          record.due = 0;
+          record.updatedAt = editedAt(record.updatedAt);
+        }
       }
     }
     save();
@@ -157,6 +276,7 @@ const Quiz = (() => {
     record.pending = true;
     record.mastered = false;
     record.due = state.step;
+    record.updatedAt = editedAt(record.updatedAt);
   }
 
   function recordAttempt(id, selected) {
@@ -164,6 +284,7 @@ const Quiz = (() => {
     const correct = byId.get(id).answer === selected;
     record.attempts += 1;
     record.lastSeen = Date.now();
+    record.updatedAt = editedAt(record.updatedAt);
     countPractice();
     if (correct) {
       record.correct += 1;
@@ -202,6 +323,7 @@ const Quiz = (() => {
     if (!byId.has(id)) return;
     const record = getMutableItem(id);
     record.lastSeen = Date.now();
+    record.updatedAt = editedAt(record.updatedAt);
     if (known) {
       record.familiar += 1;
     } else {
@@ -217,13 +339,18 @@ const Quiz = (() => {
     if (!byId.has(id)) return false;
     const record = getMutableItem(id);
     record.favorite = !record.favorite;
+    record.favoriteUpdatedAt = editedAt(record.favoriteUpdatedAt);
     save();
     return record.favorite;
   }
 
   function setNote(id, note) {
-    if (!byId.has(id) || typeof note !== 'string' || note === item(id).note) return;
-    getMutableItem(id).note = note.slice(0, noteLimit);
+    if (!byId.has(id) || typeof note !== 'string') return;
+    const value = note.slice(0, noteLimit);
+    if (value === item(id).note) return;
+    const record = getMutableItem(id);
+    record.note = value;
+    record.noteUpdatedAt = editedAt(record.noteUpdatedAt);
     save();
   }
 
@@ -306,7 +433,6 @@ const Quiz = (() => {
       category.total += 1;
       category[status] += 1;
     }
-    if (saveAttempts) save();
     return result;
   }
 
@@ -322,21 +448,35 @@ const Quiz = (() => {
   }
 
   return {
-    bank, byId, categories, highTags, noteLimit,
+    bank, byId, categories, highTags, noteLimit, validSyncKey, roomStorageKey, rememberRoom, persist, acceptCloud,
+    get room() { return room; },
+    get mockHistory() { return state.mockHistory; },
+    switchRoom(key) { activateRoom(key); rememberRoom(); },
+    watchLocalChanges(callback) { onLocalChange = callback; },
     get prefs() { return state.prefs; },
     get step() { return state.step; },
     get storageFailed() { return storageFailed; },
     setPrefs, item, stats, answer, markWeak, flash, toggleFavorite, setNote,
     practiceIds, nextReview, reviewIds, mockIds, gradeMock, sendMockMisses,
-    scoreMock: (ids, answers) => gradeMock(ids, answers, true),
+    scoreMock(ids, answers, preset) {
+      const result = gradeMock(ids, answers, true);
+      const { total, correct, wrong, unanswered } = result;
+      const finishedAt = Date.now();
+      const id = crypto.randomUUID?.() ?? `${finishedAt}-${Math.random().toString(36).slice(2)}`;
+      state.mockHistory = [{ id, finishedAt, preset, total, correct, wrong, unanswered }, ...state.mockHistory].slice(0, 20);
+      save();
+      return result;
+    },
     exportProgress: () => JSON.stringify(state, null, 2),
     importProgress(text) {
-      state = parseProgress(text);
-      save();
+      state = parseProgress(JSON.parse(text));
+      save(true);
     },
     reset() {
-      state = newState(state.prefs);
-      save();
+      const { prefs, prefsUpdatedAt } = state;
+      state = newState(prefs);
+      state.prefsUpdatedAt = prefsUpdatedAt;
+      save(true);
     }
   };
 })();
@@ -345,6 +485,10 @@ const Quiz = (() => {
   const $ = id => document.getElementById(id);
   const examDeadline = Date.parse('2026-12-03T18:00:00+08:00');
   const sessionKey = 'picc-sprint.session.v1';
+  const cloudAvailable = /^https?:$/.test(location.protocol) && Quiz.bank.length > 0;
+  const syncSite = 'https://picc.268910.xyz';
+  const syncOrigin = location.hostname === 'ztailang21.github.io' ? syncSite : '';
+  const syncLabels = { synced: '已实时同步', syncing: '同步中…', local: '离线/本地模式' };
   const modes = ['modules', 'review', 'high', 'mock', 'flash'];
   const presets = {
     quick: { name: '考前快测', count: 25, minutes: 15, description: '快速定位今天最需要补的模块' },
@@ -370,6 +514,122 @@ const Quiz = (() => {
   let mode = 'modules';
   let mock = null;
   let toastOnClose = '';
+  let pushTimer;
+  let deferredPrompt = false;
+
+  function showSyncStatus(status) {
+    const button = $('sync-button');
+    button.dataset.status = status;
+    const label = syncLabels[status];
+    if ($('sync-status').textContent !== label) $('sync-status').textContent = label;
+    $('sync-revision').textContent = Quiz.room.revision;
+    $('sync-time').textContent = Quiz.room.syncedAt ? new Date(Quiz.room.syncedAt).toLocaleString('zh-CN') : '尚未同步';
+    $('footer-storage').textContent = status === 'synced' ? '进度已保存到浏览器和云端' : '进度保存在当前浏览器';
+  }
+
+  function queuePush(delay = 350) {
+    if (!cloudAvailable || !navigator.onLine) return;
+    Quiz.room.pushAfter = Date.now() + delay;
+    showSyncStatus('syncing');
+    clearTimeout(pushTimer);
+    pushTimer = setTimeout(syncNow, delay);
+  }
+
+  async function syncNow() {
+    const room = Quiz.room;
+    if (!cloudAvailable || !navigator.onLine) { showSyncStatus('local'); return; }
+    if (room.inFlight) return;
+    const put = room.dirty && !room.pullFirst;
+    if (put && room.pushAfter > Date.now()) {
+      clearTimeout(pushTimer);
+      pushTimer = setTimeout(syncNow, room.pushAfter - Date.now());
+      return;
+    }
+    if (put) clearTimeout(pushTimer);
+    const { changes, replaceId, revision } = room;
+    const params = new URLSearchParams({ key: room.key });
+    const options = { cache: 'no-store', signal: AbortSignal.timeout(8000) };
+    if (put) {
+      options.method = 'PUT';
+      options.headers = { 'Content-Type': 'application/json' };
+      options.body = JSON.stringify({ state: JSON.parse(Quiz.exportProgress()), baseRevision: revision,
+        ...(replaceId && { forceReplace: true, replaceId }) });
+    } else if (!room.pullFirst) {
+      params.set('since', revision);
+    }
+    room.inFlight = true;
+    if (put || room.pullFirst || $('sync-button').dataset.status !== 'synced') showSyncStatus('syncing');
+    let succeeded = false;
+    try {
+      const response = await fetch(`${syncOrigin}/api/sync?${params}`, options);
+      const data = await response.json();
+      if (Quiz.room !== room) return;
+      const stale = response.status === 409 && data.replaceRevision > revision;
+      if ((!response.ok || !data.ok) && !stale) throw new Error('Sync request failed');
+      const previousPrefs = Quiz.prefs;
+      let changed = false;
+      let replaced = false;
+      // A replacement queued locally while this request was running takes priority.
+      const superseded = room.replaceId && (!put || room.replaceId !== replaceId);
+      if (!superseded) {
+        const wasDirty = room.dirty;
+        replaced = !replaceId && data.replaceRevision > revision;
+        if (data.state && (put || data.revision >= revision)) changed = Quiz.acceptCloud(data, replaced);
+        if (replaced || (put && room.changes === changes)) room.dirty = false;
+        if (put) room.replaceId = '';
+        room.revision = data.revision;
+        room.syncedAt = Date.now();
+        if (room.pullFirst || room.revision !== revision || changed || room.dirty !== wasDirty) Quiz.persist();
+      }
+      room.pullFirst = false;
+      if (changed || replaced) refreshCloudProgress(previousPrefs, replaced);
+      if (stale) $('sync-message').textContent = '已应用其他设备替换的进度。';
+      showSyncStatus(room.dirty ? 'syncing' : 'synced');
+      succeeded = true;
+    } catch {
+      if (Quiz.room === room) showSyncStatus('local');
+    } finally {
+      room.inFlight = false;
+      if (succeeded && Quiz.room === room && room.dirty) queuePush(Math.max(0, room.pushAfter - Date.now()));
+    }
+  }
+
+  function updateSyncDialog() {
+    $('sync-key').value = Quiz.room.key;
+    $('sync-link').hidden = true;
+    $('sync-message').textContent = cloudAvailable ? '' : '当前在本地练习。打开线上链接即可同步。';
+  }
+
+  function switchSyncRoom(key) {
+    if (key === Quiz.room.key) { syncNow(); return; }
+    clearTimeout(pushTimer);
+    Quiz.switchRoom(key);
+    if (cloudAvailable) {
+      const url = new URL(location.href);
+      url.searchParams.set('sync', key);
+      history.replaceState(null, '', url);
+    }
+    resetSession(loadSession());
+    updateSyncDialog();
+    syncNow();
+  }
+
+  async function copySyncLink() {
+    const url = new URL('/', syncSite);
+    url.searchParams.set('sync', Quiz.room.key);
+    const link = $('sync-link');
+    link.value = url.href;
+    try {
+      await navigator.clipboard.writeText(url.href);
+      link.hidden = true;
+      $('sync-message').textContent = '已复制当前空间的同步链接。';
+    } catch {
+      link.hidden = false;
+      link.focus();
+      link.select();
+      $('sync-message').textContent = '请复制下方链接。';
+    }
+  }
 
   function restoreSession(saved) {
     if (modes.includes(saved?.mode)) mode = saved.mode;
@@ -399,12 +659,21 @@ const Quiz = (() => {
 
   function saveSession() {
     try {
-      localStorage.setItem(sessionKey, JSON.stringify(sessionSnapshot()));
+      localStorage.setItem(Quiz.roomStorageKey(sessionKey, Quiz.room.key), JSON.stringify(sessionSnapshot()));
       storageFailed = false;
     } catch {
       storageFailed = true;
     }
     showStorageStatus();
+  }
+
+  function loadSession() {
+    try {
+      return JSON.parse(localStorage.getItem(Quiz.roomStorageKey(sessionKey, Quiz.room.key)));
+    } catch {
+      storageFailed = true;
+      return null;
+    }
   }
 
   function showStorageStatus() {
@@ -671,7 +940,7 @@ const Quiz = (() => {
   function finishMock(expired = false) {
     if (mock?.status !== 'live') return;
     mock.status = 'finished';
-    mock.result = Quiz.scoreMock(mock.ids, mock.answers);
+    mock.result = Quiz.scoreMock(mock.ids, mock.answers, mock.preset);
     saveSession();
     if (mode === 'mock') render({ focusQuestion: true });
     else renderStats();
@@ -693,7 +962,7 @@ const Quiz = (() => {
     $('nav-toggle').textContent = navOpen ? '收起题号' : '展开题号';
   }
 
-  function renderNav(session) {
+  function renderNav(session, background = false) {
     const pending = mode === 'review' ? Quiz.reviewIds() : [];
     const inMock = mode === 'mock' && mock?.status === 'live';
     const entry = currentEntry(session);
@@ -715,7 +984,7 @@ const Quiz = (() => {
     meter.value = done;
     const grid = $('nav-grid');
     const scrollTop = grid.scrollTop;
-    grid.innerHTML = ids.map((id, index) => {
+    const markup = ids.map((id, index) => {
       const [state, label] = inMock
         ? mock.answers[id] ? ['is-seen', '已作答'] : ['is-new', '未作答']
         : questionState(id);
@@ -724,9 +993,13 @@ const Quiz = (() => {
       return `<button type="button" class="nav-number ${state}${current ? ' is-current' : ''}"
         data-jump="${escape(id)}" aria-label="第 ${number} 题，${label}"${current ? ' aria-current="step"' : ''}>${pad(number)}</button>`;
     }).join('') || '<p class="muted nav-empty">暂无可跳转题目</p>';
-    grid.scrollTop = scrollTop;
+    const focused = background && grid.contains(document.activeElement) ? document.activeElement.dataset.jump : null;
+    if (setMarkup(grid, markup)) {
+      grid.scrollTop = scrollTop;
+      if (focused) [...grid.children].find(button => button.dataset.jump === focused)?.focus({ preventScroll: true });
+    }
     const selected = grid.querySelector('.is-current');
-    if (grid.clientHeight && selected) {
+    if (!background && grid.clientHeight && selected) {
       const item = selected.getBoundingClientRect();
       const bounds = grid.getBoundingClientRect();
       if (item.top < bounds.top) grid.scrollTop -= bounds.top - item.top;
@@ -879,11 +1152,16 @@ ${escape(record.note)}</textarea>
   }
 
   function mockLobby() {
+    const history = Quiz.mockHistory.filter(entry => Object.hasOwn(presets, entry.preset)
+      && [entry.finishedAt, entry.correct, entry.total].every(Number.isSafeInteger)
+      && entry.finishedAt > 0 && entry.finishedAt <= 8640000000000000);
     return `<section class="mock-lobby"><h2 class="question-title" id="question-title" tabindex="-1">限时模考</h2>
       <p class="muted">按现有题库的六模块题量比例抽题。交卷后查看分模块正确率和错题解析。</p>
       <div class="preset-grid">${Object.entries(presets).map(([id, preset]) => `<button type="button" class="preset-card" data-preset="${id}">
         <strong>${preset.name}</strong><span class="preset-figures">${preset.count} <small>题</small> / ${preset.minutes} <small>分钟</small></span>
         <span class="muted">${preset.description}</span><span class="preset-cta">开始模考 <span aria-hidden="true">→</span></span></button>`).join('')}</div>
+      ${history.length ? `<details class="review-question mock-history"><summary>最近模考成绩</summary><ul>${history.map(entry =>
+        `<li>${escape(new Date(entry.finishedAt).toLocaleString('zh-CN'))} · ${presets[entry.preset].name} · ${entry.correct} / ${entry.total}</li>`).join('')}</ul></details>` : ''}
       </section>`;
   }
 
@@ -918,31 +1196,57 @@ ${escape(record.note)}</textarea>
     </section>`;
   }
 
-  function render({ focusQuestion = false, scrollQuestion = false, keepToolsFocus = false } = {}) {
+  const previousMarkup = new WeakMap();
+  function setMarkup(element, markup) {
+    if (previousMarkup.get(element) === markup) return false;
+    element.innerHTML = markup;
+    previousMarkup.set(element, markup);
+    return true;
+  }
+
+  function renderPrompt(session, background = false) {
+    const prompt = $('prompt-area');
+    const note = $('question-note');
+    if (background && note === document.activeElement) {
+      deferredPrompt = true;
+      return;
+    }
+    if (background && mode === 'mock' && mock) return;
+    const markup = mode === 'mock' ? !mock ? mockLobby() : mock.status === 'live' ? questionMarkup() : mockResult()
+      : session.ended || !currentEntry(session) ? emptyMarkup(session) : questionMarkup(session);
+    const openNote = background && note?.closest('details').open;
+    const focused = background && prompt.contains(document.activeElement) ? document.activeElement : null;
+    deferredPrompt = false;
+    if (!setMarkup(prompt, markup)) return;
+    if (openNote && $('question-note')) $('question-note').closest('details').open = true;
+    if (focused?.id) $(focused.id)?.focus({ preventScroll: true });
+    else if (focused?.dataset.action || focused?.dataset.option) {
+      [...prompt.querySelectorAll('button')].find(button => button.dataset.action === focused.dataset.action
+        && button.dataset.option === focused.dataset.option)?.focus({ preventScroll: true });
+    }
+    if (mode === 'mock' && mock?.status === 'live') {
+      const remaining = secondsLeft(mock.endsAt);
+      $('mock-timer').textContent = `${pad(Math.floor(remaining / 60))}:${pad(remaining % 60)}`;
+    }
+  }
+
+  function render({ focusQuestion = false, scrollQuestion = false, keepToolsFocus = false, background = false } = {}) {
     const session = activeSession();
     for (const button of $('mode-tabs').querySelectorAll('[data-mode]')) {
       button.setAttribute('aria-pressed', String(button.dataset.mode === mode));
     }
     renderStats();
-    const toolFocus = keepToolsFocus && $('practice-tools').contains(document.activeElement)
+    const toolFocus = (background || keepToolsFocus) && $('practice-tools').contains(document.activeElement)
       ? { id: document.activeElement.id, action: document.activeElement.dataset.action, filter: document.activeElement.dataset.filter } : null;
-    $('practice-tools').innerHTML = toolsMarkup();
-    if (toolFocus) {
+    const toolsChanged = setMarkup($('practice-tools'), toolsMarkup());
+    if (toolFocus && toolsChanged) {
       const tools = [...$('practice-tools').querySelectorAll('button, input, select')];
       tools.find(control => (toolFocus.id && control.id === toolFocus.id)
         || (toolFocus.action && control.dataset.action === toolFocus.action)
         || (toolFocus.filter && control.dataset.filter === toolFocus.filter))?.focus({ preventScroll: true });
     }
-    if (mode === 'mock') {
-      $('prompt-area').innerHTML = !mock ? mockLobby() : mock.status === 'live' ? questionMarkup() : mockResult();
-      if (mock?.status === 'live') {
-        const remaining = secondsLeft(mock.endsAt);
-        $('mock-timer').textContent = `${pad(Math.floor(remaining / 60))}:${pad(remaining % 60)}`;
-      }
-    } else {
-      $('prompt-area').innerHTML = session.ended || !currentEntry(session) ? emptyMarkup(session) : questionMarkup(session);
-    }
-    renderNav(session);
+    renderPrompt(session, background);
+    renderNav(session, background);
     const examKeys = mode === 'mock' && mock?.status !== 'live';
     $('shortcuts').hidden = examKeys;
     $('shortcuts').innerHTML = mode === 'flash'
@@ -962,6 +1266,36 @@ ${escape(record.note)}</textarea>
     }
   }
 
+  function refreshCloudProgress(previousPrefs, replaced) {
+    const prefs = Quiz.prefs;
+    if (prefs.theme !== previousPrefs.theme) applyTheme();
+    if (document.activeElement !== $('mastery-threshold')) $('mastery-threshold').value = prefs.threshold;
+    $('auto-next').checked = prefs.autoNext;
+    if (!prefs.autoNext) endAuto();
+    if (replaced) {
+      endAuto();
+      for (const session of sessions.values()) {
+        session.visited.clear();
+        for (const entry of session.trail) { entry.selected = null; entry.rated = null; }
+      }
+      if (mock?.status === 'finished') { mock = null; saveSession(); }
+    }
+    for (const kind of ['modules', 'high', 'flash']) {
+      const session = sessions.get(kind);
+      if (!session) continue;
+      const filter = kind === 'modules' ? 'categories' : 'tags';
+      if (!(kind === 'flash' && favoritesOnly) && (kind === 'flash' || (prefs.sort === previousPrefs.sort
+        && JSON.stringify(prefs[filter]) === JSON.stringify(previousPrefs[filter])))) continue;
+      if (kind !== mode || !currentEntry(session)) { sessions.delete(kind); continue; }
+      const id = currentEntry(session).id;
+      const ids = Quiz.practiceIds(kind).filter(id => kind !== 'flash' || !favoritesOnly || Quiz.item(id).favorite);
+      session.ids = ids.includes(id) ? ids : [id, ...ids];
+      session.baseIndex = session.ids.indexOf(id);
+    }
+    if (mode === 'review' && !currentEntry(activeSession()) && Quiz.reviewIds().length) sessions.delete('review');
+    render({ background: true });
+  }
+
   function toggleCurrentFavorite() {
     const session = activeSession();
     const entry = currentEntry(session);
@@ -969,6 +1303,7 @@ ${escape(record.note)}</textarea>
     const favorite = Quiz.toggleFavorite(entry.id);
     const button = document.querySelector('[data-action="favorite"]');
     if (button) {
+      previousMarkup.delete($('prompt-area'));
       const label = favorite ? '取消收藏' : '收藏此题';
       button.textContent = favorite ? '★' : '☆';
       button.setAttribute('aria-pressed', String(favorite));
@@ -1042,6 +1377,7 @@ ${escape(record.note)}</textarea>
     favoritesOnly = false;
     mode = 'modules';
     restoreSession(saved);
+    previousMarkup.delete($('prompt-area'));
     saveSession();
     applyTheme();
     render();
@@ -1058,6 +1394,26 @@ ${escape(record.note)}</textarea>
   });
   $('cheat-button').addEventListener('click', () => openDialog($('cheat-dialog')));
   $('settings-button').addEventListener('click', openSettings);
+  $('sync-button').addEventListener('click', () => {
+    updateSyncDialog();
+    openDialog($('sync-dialog'));
+  });
+  $('sync-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const field = $('sync-key');
+    const key = field.value.trim();
+    if (Quiz.validSyncKey(key)) switchSyncRoom(key);
+    else {
+      field.setCustomValidity('请使用 3～48 位英文字母、数字、下划线或短横线。');
+      field.reportValidity();
+    }
+  });
+  $('sync-key').addEventListener('input', event => event.target.setCustomValidity(''));
+  $('sync-copy').addEventListener('click', copySyncLink);
+  $('sync-now').addEventListener('click', () => {
+    $('sync-message').textContent = navigator.onLine ? '' : '网络离线，联网后会自动同步。';
+    syncNow();
+  });
   $('nav-toggle').addEventListener('click', () => setNavOpen(!navOpen));
   $('nav-grid').addEventListener('click', event => {
     const button = event.target.closest('[data-jump]');
@@ -1126,6 +1482,7 @@ ${escape(record.note)}</textarea>
     }
     if (event.target.id === 'practice-auto') {
       endAuto();
+      previousMarkup.delete($('practice-tools'));
       Quiz.setPrefs({ autoNext: event.target.checked });
       showStorageStatus();
     }
@@ -1133,11 +1490,18 @@ ${escape(record.note)}</textarea>
   $('prompt-area').addEventListener('input', event => {
     const id = event.target.dataset.noteId;
     if (!id) return;
+    previousMarkup.delete($('prompt-area'));
     endAuto();
     Quiz.setNote(id, event.target.value);
     event.target.closest('details').querySelector('summary').textContent = event.target.value
       ? '助记笔记 · 已保存' : '助记笔记';
     showStorageStatus();
+  });
+  $('prompt-area').addEventListener('focusout', () => {
+    if (!deferredPrompt) return;
+    setTimeout(() => {
+      if (deferredPrompt && !$('prompt-area').contains(document.activeElement)) renderPrompt(activeSession(), true);
+    }, 0);
   });
   $('main-panel').addEventListener('click', event => {
     if (event.target.closest('.note-box summary')) endAuto();
@@ -1206,14 +1570,23 @@ ${escape(record.note)}</textarea>
     event.preventDefault();
   });
 
-  try {
-    restoreSession(JSON.parse(localStorage.getItem(sessionKey)));
-  } catch {
-    storageFailed = true;
-  }
+  Quiz.rememberRoom();
+  Quiz.watchLocalChanges(queuePush);
+  restoreSession(loadSession());
   applyTheme();
   render();
   updateClock();
   setInterval(updateClock, 1000);
   setInterval(renderStats, 30000);
+  $('sync-now').disabled = !cloudAvailable;
+  showSyncStatus(cloudAvailable ? 'syncing' : 'local');
+  if (cloudAvailable) {
+    const pullWhenVisible = () => { if (document.visibilityState === 'visible') syncNow(); };
+    setInterval(pullWhenVisible, 3500);
+    document.addEventListener('visibilitychange', pullWhenVisible);
+    window.addEventListener('focus', pullWhenVisible);
+    window.addEventListener('online', syncNow);
+    window.addEventListener('offline', () => showSyncStatus('local'));
+    syncNow();
+  }
 })();

@@ -20,6 +20,7 @@
         <span class="brand-text"><strong>人保笔试题库</strong><span>PICC · 综合类管理培训生</span></span>
       </div>
       <div class="header-actions">
+        <button type="button" class="button sync-button" id="sync-button" data-status="local" aria-haspopup="dialog" aria-controls="sync-dialog"><span class="sync-dot" aria-hidden="true"></span><span id="sync-status" role="status">离线/本地模式</span></button>
         <button type="button" class="button button-quiet" id="theme-button"><span aria-hidden="true">◐</span> <span class="action-label">深色模式</span></button>
         <button type="button" class="button button-quiet" id="settings-button"><span aria-hidden="true">⚙</span> <span class="action-label">进度设置</span></button>
         <button type="button" class="button primary" id="cheat-button"><span aria-hidden="true">▤</span> <span class="action-label">考前速记卡</span></button>
@@ -80,7 +81,7 @@
       </section>
     </div>
 
-    <footer class="site-footer"><span>人保笔试题库</span><span>进度保存在当前浏览器</span></footer>
+    <footer class="site-footer"><span>人保笔试题库</span><span id="footer-storage">进度保存在当前浏览器</span></footer>
   </main>
 
   <dialog id="cheat-dialog" class="drawer" aria-labelledby="cheat-title">
@@ -155,13 +156,39 @@
       <label class="setting-row" for="auto-next"><span><strong>答对后自动下一题</strong><small>答对 650 毫秒后跳转，答错停留查看解析</small></span><input type="checkbox" id="auto-next" class="toggle" checked></label>
       <label class="setting-row" for="mastery-threshold"><span><strong>移出错题池所需连对次数</strong><small>答错会重新计算连续答对次数</small></span><select id="mastery-threshold"><option value="1">1 次</option><option value="2" selected>2 次</option><option value="3">3 次</option></select></label>
       <h3>进度备份</h3>
-      <p class="muted">备份包含答题记录、错题、收藏、笔记、模考和设置。导入将替换当前进度。</p>
+      <p class="muted">备份包含答题记录、错题、收藏、笔记、模考和设置。在线时，导入和重置会同步到当前空间的其他设备。</p>
       <div class="settings-actions">
         <button type="button" class="button" id="export-progress">导出进度</button>
         <button type="button" class="button" id="import-progress">导入进度</button>
         <button type="button" class="button danger" id="reset-progress">重置进度</button>
       </div>
       <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+  </dialog>
+  <dialog id="sync-dialog" class="settings-dialog" aria-labelledby="sync-title">
+    <div class="dialog-header">
+      <h2 id="sync-title">多设备同步</h2>
+      <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭多设备同步">×</button></form>
+    </div>
+    <div class="settings-body">
+      <form id="sync-form" class="sync-form">
+        <label for="sync-key">同步口令</label>
+        <div class="sync-key-row">
+          <input id="sync-key" type="text" pattern="[a-zA-Z0-9_\-]{3,48}" minlength="3" maxlength="48" required autocapitalize="off" autocomplete="off" spellcheck="false" aria-describedby="sync-hint">
+          <button class="button" type="submit">切换空间</button>
+        </div>
+        <p id="sync-hint" class="muted">口令支持 3～48 位字母、数字、下划线和短横线。默认空间公开，持有口令或链接的人可读写对应进度。</p>
+      </form>
+      <dl class="sync-meta">
+        <div><dt>当前版本</dt><dd id="sync-revision">0</dd></div>
+        <div><dt>最近同步时间</dt><dd id="sync-time">尚未同步</dd></div>
+      </dl>
+      <div class="settings-actions">
+        <button class="button primary" id="sync-copy" type="button">复制多设备同步链接</button>
+        <button class="button" id="sync-now" type="button">立即同步</button>
+      </div>
+      <input id="sync-link" type="text" aria-label="多设备同步链接" readonly hidden>
+      <p id="sync-message" class="muted" role="status"></p>
     </div>
   </dialog>
   <div class="toast" id="toast" role="status" hidden></div>
