@@ -163,15 +163,18 @@ async function writeRoom(db, key, incoming, force, baseRevision, replaceId) {
 
 async function proxyStatic(request, env, url) {
   const path = url.pathname === '/' ? '/index.html' : url.pathname;
-  if (!Object.hasOwn(staticTypes, path)) return new Response('Not found', { status: 404 });
+  const isFigPng = /^\/assets\/fig\/[a-zA-Z0-9_-]+\.png$/.test(path);
+  if (!Object.hasOwn(staticTypes, path) && !isFigPng) return new Response('Not found', { status: 404 });
   if (!['GET', 'HEAD'].includes(request.method)) {
     return new Response('Method not allowed', { status: 405, headers: { Allow: 'GET, HEAD' } });
   }
   const origin = (env.STATIC_ORIGIN || STATIC_ORIGIN).replace(/\/+$/, '');
   const response = await fetch(origin + path, { method: request.method });
   const headers = new Headers(response.headers);
-  if (response.ok) headers.set('Content-Type', `${staticTypes[path]}; charset=utf-8`);
-  headers.set('Cache-Control', 'no-cache, must-revalidate');
+  if (response.ok) {
+    headers.set('Content-Type', isFigPng ? 'image/png' : `${staticTypes[path]}; charset=utf-8`);
+  }
+  headers.set('Cache-Control', isFigPng ? 'public, max-age=86400' : 'no-cache, must-revalidate');
   return new Response(response.body, { status: response.status, headers });
 }
 

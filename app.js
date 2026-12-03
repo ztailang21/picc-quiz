@@ -70,7 +70,7 @@ const Quiz = (() => {
     '人保文化与行业大政', 'EPI行测核心精练', '性格测试与情景判断防挂'
   ]);
   const highTags = Object.freeze([
-    '2026真题原题', '数字期限必背', '官方纠偏必背', '一票否决红线', '2025真题原题'
+    '2026真题原题', '图形推理原图', '数字期限必背', '官方纠偏必背', '一票否决红线', '2025真题原题'
   ]);
   const themeOptions = ['light', 'dark'];
   const sortOptions = ['smart', 'order', 'random'];
@@ -1117,6 +1117,7 @@ ${escape(record.note)}</textarea>
       </div>
       <h2 class="question-title" id="question-title" tabindex="-1">${escape(question.question)}</h2>
       ${tags}
+      ${question.image ? `<figure class="question-figure"><img src="${escape(question.image)}" alt="图形推理原题图" loading="eager" decoding="async"></figure>` : ''}
       ${optionsMarkup(question, entry.selected, showAnswer, showWaiting || flash)}
       ${feedback}${flashActions}
       ${liveMock ? '' : questionNotes(question, record)}
@@ -1560,7 +1561,7 @@ ${escape(record.note)}</textarea>
     const key = event.key.toLowerCase();
     const nativeControl = event.target.closest?.('button:not(.option), a, summary');
     if ((key === 'enter' || key === ' ') && nativeControl) return;
-    const options = { a: 'A', b: 'B', c: 'C', d: 'D', 1: 'A', 2: 'B', 3: 'C', 4: 'D' };
+    const options = { a: 'A', b: 'B', c: 'C', d: 'D', e: 'E', 1: 'A', 2: 'B', 3: 'C', 4: 'D', 5: 'E' };
     if (options[key] && mode !== 'flash') selectOption(options[key]);
     else if (key === 'enter' || key === 'arrowright') nextQuestion();
     else if (key === 'arrowleft') previousQuestion();
