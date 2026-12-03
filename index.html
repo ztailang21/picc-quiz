@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="light">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="中国人保综合类管理培训生笔试离线冲刺题库。">
+  <meta name="theme-color" content="#f6f3ed">
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="./styles.css">
+  <title>中国人保笔试冲刺 · 综合类管理培训生</title>
+  <script src="./data/questions.js" defer></script>
+  <script src="./app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-panel">跳到答题区</a>
+  <header class="site-header">
+    <div class="container header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">P</span>
+        <span class="brand-text"><strong>人保笔试题库</strong><span>PICC · 综合类管理培训生</span></span>
+      </div>
+      <div class="header-actions">
+        <button type="button" class="button button-quiet" id="theme-button"><span aria-hidden="true">◐</span> <span class="action-label">深色模式</span></button>
+        <button type="button" class="button button-quiet" id="settings-button"><span aria-hidden="true">⚙</span> <span class="action-label">进度设置</span></button>
+        <button type="button" class="button primary" id="cheat-button"><span aria-hidden="true">▤</span> <span class="action-label">考前速记卡</span></button>
+      </div>
+    </div>
+  </header>
+
+  <main class="container">
+    <section class="sprint-hero" aria-labelledby="page-title">
+      <div class="hero-main">
+        <p class="hero-kicker">中国人保集团 <span aria-hidden="true">/</span> 校园招聘</p>
+        <h1 id="page-title">笔试冲刺训练</h1>
+        <p class="hero-subtitle">按模块查漏补缺，用间隔重练消掉错题。</p>
+      </div>
+      <div class="hero-clock">
+        <p class="clock-label" id="clock-label">距离冲刺目标</p>
+        <p class="clock-value" id="exam-clock">--:--:--</p>
+        <p class="clock-date">2026 年 12 月 3 日 18:00 · 北京时间</p>
+      </div>
+    </section>
+
+    <section class="stats-strip" aria-label="刷题统计">
+      <dl class="stats">
+        <div class="stat"><dt>题库总量</dt><dd id="stat-total">—</dd></div>
+        <div class="stat stat-mastered"><dt>已掌握</dt><dd id="stat-mastered">—</dd></div>
+        <div class="stat stat-review"><dt>待消错</dt><dd id="stat-pending">—</dd></div>
+        <div class="stat"><dt>历史正确率</dt><dd id="stat-accuracy">—</dd></div>
+        <div class="stat"><dt>今日已刷</dt><dd id="stat-today">—</dd></div>
+      </dl>
+    </section>
+
+    <nav class="mode-tabs" id="mode-tabs" aria-label="练习模式">
+      <button type="button" class="mode-tab" data-mode="review" aria-pressed="false"><span class="mode-icon" aria-hidden="true">↻</span>错题循环<span class="mode-count" id="mode-review-count" hidden></span></button>
+      <button type="button" class="mode-tab" data-mode="high" aria-pressed="false"><span class="mode-icon" aria-hidden="true">✦</span>高频专练</button>
+      <button type="button" class="mode-tab" data-mode="modules" aria-pressed="true"><span class="mode-icon" aria-hidden="true">▦</span>分模块刷题</button>
+      <button type="button" class="mode-tab" data-mode="mock" aria-pressed="false"><span class="mode-icon" aria-hidden="true">◷</span>限时模考</button>
+      <button type="button" class="mode-tab" data-mode="flash" aria-pressed="false"><span class="mode-icon" aria-hidden="true">▣</span>闪卡背题</button>
+    </nav>
+
+    <p class="storage-alert" id="storage-alert" role="status" hidden>浏览器当前无法保存进度。关页前可在「进度设置」导出备份。</p>
+    <div class="workspace" id="workspace">
+      <aside class="nav-panel" id="question-nav" aria-labelledby="nav-title">
+        <div class="nav-heading">
+          <h2 id="nav-title">答题卡</h2>
+          <button type="button" class="button button-quiet nav-toggle" id="nav-toggle" aria-expanded="false" aria-controls="nav-content">展开题号</button>
+        </div>
+        <div class="nav-content" id="nav-content">
+          <div class="progress-caption"><span id="nav-label">本组进度</span><strong id="nav-progress">0 / 0</strong></div>
+          <progress id="progress-meter" value="0" max="1" aria-labelledby="nav-label"></progress>
+          <div class="nav-grid" id="nav-grid" aria-label="跳转到题号"></div>
+          <div class="nav-legend" id="nav-legend"></div>
+        </div>
+      </aside>
+      <section class="main-panel" id="main-panel" tabindex="-1" aria-label="答题区">
+        <div id="practice-tools"></div>
+        <div id="prompt-area"><noscript>请启用浏览器的 JavaScript 以开始答题。</noscript></div>
+        <div class="shortcuts" id="shortcuts" aria-label="键盘快捷键"></div>
+      </section>
+    </div>
+
+    <footer class="site-footer"><span>人保笔试题库</span><span>进度保存在当前浏览器</span></footer>
+  </main>
+
+  <dialog id="cheat-dialog" class="drawer" aria-labelledby="cheat-title">
+    <div class="dialog-header">
+      <h2 id="cheat-title">考前速记卡</h2>
+      <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭速记卡">×</button></form>
+    </div>
+    <div class="drawer-tabs" id="cheat-tabs" role="group" aria-label="速记卡分类">
+      <button type="button" class="chip" data-cheat="numbers" aria-pressed="true">保险数字</button>
+      <button type="button" class="chip" data-cheat="culture" aria-pressed="false">人保文化</button>
+      <button type="button" class="chip" data-cheat="epi" aria-pressed="false">行测与性格</button>
+    </div>
+    <div class="drawer-body" id="cheat-body">
+      <section id="cheat-numbers" aria-labelledby="number-title">
+        <h3 id="number-title">保险 11 组必背数字</h3>
+        <p class="muted">按题库对应条款和母题口径速记。</p>
+        <table class="memory-table">
+          <thead><tr><th scope="col">考点</th><th scope="col">数字与条件</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">寿险保费宽限期</th><td><strong>60 天</strong></td></tr>
+            <tr><th scope="row">海运货险卸离海轮</th><td><strong>60 天</strong></td></tr>
+            <tr><th scope="row">航次船舶保险</th><td>最长 <strong>90 天</strong></td></tr>
+            <tr><th scope="row">定期船舶保险</th><td>通常 <strong>1 年</strong>，最短 <strong>3 个月</strong></td></tr>
+            <tr><th scope="row">出口信用观察期</th><td><strong>1～6 个月</strong></td></tr>
+            <tr><th scope="row">短期出口信用保险</th><td>信用期 <strong>≤180 天</strong></td></tr>
+            <tr><th scope="row">CIF 保险金额</th><td>通常加成 <strong>10%</strong></td></tr>
+            <tr><th scope="row">安装工程险试车期</th><td><strong>≤3 个月</strong></td></tr>
+            <tr><th scope="row">比例再保险错漏通知</th><td><strong>30 天</strong></td></tr>
+            <tr><th scope="row">机器损坏险停工退费</th><td>3～5 月 <strong>15%</strong><br>6～8 月 <strong>25%</strong><br>9～11 月 <strong>35%</strong><br>12 月 <strong>50%</strong></td></tr>
+            <tr><th scope="row">船舶提前交付退费</th><td>提前交付满 <strong>1 个月</strong>可退费</td></tr>
+          </tbody>
+        </table>
+      </section>
+      <section id="cheat-culture" aria-labelledby="culture-title" hidden>
+        <h3 id="culture-title">人保文化与行业政策</h3>
+        <dl class="memory-list">
+          <dt>挂牌成立</dt><dd>1949 年 10 月 20 日，中国人民保险公司挂牌成立。</dd>
+          <dt>企业使命</dt><dd>人民保险，服务人民。</dd>
+          <dt>核心价值观</dt><dd>守正、创新、专业、担当。</dd>
+          <dt>五个一流</dt><dd>保障功能一流、经营绩效一流、综合服务一流、治理能力一流、国际影响一流。</dd>
+          <dt>一流建设标准</dt><dd>功能卓著、运营高效、主业鲜明、治理现代、具有国际竞争力。</dd>
+          <dt>六项改革</dt><dd>公司治理、集团战略管控机制、赋能基层发展机制、客户资源共享机制、数字化、干部人事制度。</dd>
+          <dt>金融五篇大文章</dt><dd>科技金融、绿色金融、普惠金融、养老金融、数字金融。</dd>
+          <dt>保险业新国十条</dt><dd>发挥保险业经济减震器和社会稳定器功能。推动保险资金发挥耐心资本作用。</dd>
+        </dl>
+        <p class="muted">资料来源：中国人保集团简介、2024 年年度报告，国务院保险业新国十条。</p>
+      </section>
+      <section id="cheat-epi" aria-labelledby="epi-title" hidden>
+        <h3 id="epi-title">行测百化分与性格红线</h3>
+        <dl class="fraction-grid">
+          <div><dt>1/3</dt><dd>33.33%</dd></div><div><dt>1/4</dt><dd>25%</dd></div>
+          <div><dt>1/5</dt><dd>20%</dd></div><div><dt>1/6</dt><dd>16.67%</dd></div>
+          <div><dt>1/7</dt><dd>14.29%</dd></div><div><dt>1/8</dt><dd>12.5%</dd></div>
+          <div><dt>1/9</dt><dd>11.11%</dd></div><div><dt>1/10</dt><dd>10%</dd></div>
+          <div><dt>1/11</dt><dd>9.09%</dd></div><div><dt>1/12</dt><dd>8.33%</dd></div>
+        </dl>
+        <dl class="memory-list">
+          <dt>两期比重</dt><dd>部分增速高于整体，比重上升；低于整体，比重下降；相同则持平。变化量＝现期比重×（部分增速－整体增速）÷（1＋部分增速）。</dd>
+          <dt>一笔画</dt><dd>图形连通，奇点个数为 0 或 2。</dd>
+          <dt>性格题库示例</dt><dd>偏执、冲动红线题的参考选项为「非常不符合」。测谎完人题的参考选项为「比较不符合」。正式性格测评按实际情况如实作答。</dd>
+        </dl>
+      </section>
+    </div>
+  </dialog>
+
+  <dialog id="settings-dialog" class="settings-dialog" aria-labelledby="settings-title">
+    <div class="dialog-header">
+      <h2 id="settings-title">练习与进度设置</h2>
+      <form method="dialog"><button type="submit" class="icon-button" aria-label="关闭设置">×</button></form>
+    </div>
+    <div class="settings-body">
+      <label class="setting-row" for="auto-next"><span><strong>答对后自动下一题</strong><small>答对 650 毫秒后跳转，答错停留查看解析</small></span><input type="checkbox" id="auto-next" class="toggle" checked></label>
+      <label class="setting-row" for="mastery-threshold"><span><strong>移出错题池所需连对次数</strong><small>答错会重新计算连续答对次数</small></span><select id="mastery-threshold"><option value="1">1 次</option><option value="2" selected>2 次</option><option value="3">3 次</option></select></label>
+      <h3>进度备份</h3>
+      <p class="muted">备份包含答题记录、错题、收藏、笔记、模考和设置。导入将替换当前进度。</p>
+      <div class="settings-actions">
+        <button type="button" class="button" id="export-progress">导出进度</button>
+        <button type="button" class="button" id="import-progress">导入进度</button>
+        <button type="button" class="button danger" id="reset-progress">重置进度</button>
+      </div>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+  </dialog>
+  <div class="toast" id="toast" role="status" hidden></div>
+</body>
+</html>
